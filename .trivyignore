@@ -113,3 +113,11 @@ CVE-2026-28377
 CVE-2026-40293
 CVE-2026-41131
 
+# github.com/openfga/openfga v1.14.1 — CVE-2026-137181 (fixed in v1.23.0)
+# NOT FIXABLE via simple dependency bump on release-5.0:
+#   upgrading openfga to v1.23.0 pulls k8s.io/api v0.35.0 -> v0.37.0 and triggers an
+#   import cycle in pkg/services/authz/zanzana/server
+#   (go.opentelemetry.io/otel/internal/global -> go.opentelemetry.io/otel/log -> internal/global).
+#   Requires a coordinated k8s/otel upgrade out of scope for a Go toolchain pin PR.
+CVE-2026-137181
+
