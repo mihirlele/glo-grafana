@@ -12,6 +12,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apiserver/pkg/admission"
+	"k8s.io/apiserver/pkg/authorization/authorizer"
 
 	dashv0 "github.com/grafana/grafana/apps/dashboard/pkg/apis/dashboard/v0alpha1"
 	dashv1 "github.com/grafana/grafana/apps/dashboard/pkg/apis/dashboard/v1beta1"
@@ -19,9 +20,12 @@ import (
 	dashv2beta1 "github.com/grafana/grafana/apps/dashboard/pkg/apis/dashboard/v2beta1"
 	folderv1 "github.com/grafana/grafana/apps/folder/pkg/apis/folder/v1beta1"
 	common "github.com/grafana/grafana/pkg/apimachinery/apis/common/v0alpha1"
+	"github.com/grafana/grafana/pkg/apimachinery/identity"
 	"github.com/grafana/grafana/pkg/apimachinery/utils"
+	"github.com/grafana/grafana/pkg/services/accesscontrol/acimpl"
 	"github.com/grafana/grafana/pkg/services/dashboards"
 	"github.com/grafana/grafana/pkg/services/featuremgmt"
+	"github.com/grafana/grafana/pkg/services/org"
 	"github.com/grafana/grafana/pkg/services/user"
 )
 
@@ -387,6 +391,61 @@ func TestDashboardAPIBuilder_validateFolderManagedBySameManager(t *testing.T) {
 			} else {
 				require.NoError(t, err)
 			}
+		})
+	}
+}
+
+// CVE-2026-33379: snapshot resources must be authorized with snapshot RBAC actions,
+// not only the service authorizer which lets any signed in user through.
+func TestDashboardAPIBuilder_GetAuthorizer_Snapshots(t *testing.T) {
+	b := &DashboardsAPIBuilder{accessControl: acimpl.ProvideAccessControlTest()}
+	authz := b.GetAuthorizer()
+
+	viewerWith := func(actions ...string) context.Context {
+		perms := map[string][]string{}
+		for _, a := range actions {
+			perms[a] = []string{}
+		}
+		return identity.WithRequester(context.Background(), &user.SignedInUser{
+			UserID:      2,
+			OrgID:       1,
+			OrgRole:     org.RoleViewer,
+			Permissions: map[int64]map[string][]string{1: perms},
+		})
+	}
+
+	tests := []struct {
+		name        string
+		ctx         context.Context
+		verb        string
+		subresource string
+		expected    authorizer.Decision
+	}{
+		{"create denied without permission", viewerWith(dashboards.ActionSnapshotsRead), "create", "", authorizer.DecisionDeny},
+		{"create allowed with snapshots:create", viewerWith(dashboards.ActionSnapshotsCreate), "create", "", authorizer.DecisionAllow},
+		{"delete denied without permission", viewerWith(dashboards.ActionSnapshotsRead), "delete", "", authorizer.DecisionDeny},
+		{"delete allowed with snapshots:delete", viewerWith(dashboards.ActionSnapshotsDelete), "delete", "", authorizer.DecisionAllow},
+		{"list denied without permission", viewerWith(), "list", "", authorizer.DecisionDeny},
+		{"get allowed with snapshots:read", viewerWith(dashboards.ActionSnapshotsRead), "get", "", authorizer.DecisionAllow},
+		{"update is not supported", viewerWith(dashboards.ActionSnapshotsCreate, dashboards.ActionSnapshotsDelete), "update", "", authorizer.DecisionDeny},
+		{"dashboard subresource requires snapshots:read", viewerWith(dashboards.ActionSnapshotsCreate), "get", "dashboard", authorizer.DecisionDeny},
+		{"dashboard subresource allowed with snapshots:read", viewerWith(dashboards.ActionSnapshotsRead), "get", "dashboard", authorizer.DecisionAllow},
+		{"deletekey subresource requires snapshots:delete", viewerWith(dashboards.ActionSnapshotsRead), "delete", "deletekey", authorizer.DecisionDeny},
+		{"unknown subresource is denied", viewerWith(dashboards.ActionSnapshotsRead), "get", "other", authorizer.DecisionDeny},
+		{"no user is denied", context.Background(), "get", "", authorizer.DecisionDeny},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			decision, _, _ := authz.Authorize(tt.ctx, authorizer.AttributesRecord{
+				ResourceRequest: true,
+				APIGroup:        dashv0.GROUP,
+				Resource:        dashv0.SNAPSHOT_RESOURCE,
+				Subresource:     tt.subresource,
+				Namespace:       "default",
+				Verb:            tt.verb,
+			})
+			require.Equal(t, tt.expected, decision)
 		})
 	}
 }
