@@ -103,3 +103,9 @@ CVE-2026-28377
 CVE-2026-40293
 CVE-2026-41131
 
+# github.com/openfga/openfga v1.14.1 — CVE-2026-137181
+# NOT FIXABLE via dependency bump on release-1.8: openfga v1.23.0 pulls k8s.io/api v0.37.0
+# and triggers an otel import cycle in pkg/services/authz/zanzana/server, requiring a
+# coordinated k8s/otel upgrade out of scope for a security patch PR.
+CVE-2026-137181
+
